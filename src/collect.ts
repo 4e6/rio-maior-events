@@ -5,7 +5,7 @@ import { ADAPTERS } from "./adapters/index.ts";
 import { defaultDetails } from "./adapters/common.ts";
 import { AdapterError } from "./adapters/types.ts";
 import type { Adapter, Config, Detail, Page, ParseResult, Request, Source, SourceResult, Window } from "./adapters/types.ts";
-import { classifyFailure, classifyFollowFailure, ProxyError, retriesThroughProxy, triggersFallback } from "./net-errors.ts";
+import { classifyFailure, classifyFollowFailure, isTransient, ProxyError, retriesThroughProxy, triggersFallback } from "./net-errors.ts";
 import { fetchFollow, fetchPage, garbled, ProxyGateway, toPage } from "./net.ts";
 import type { FetchResult, Fetcher, ProxyStats } from "./net.ts";
 import { aheadEnd, defaultEnd, lisbonToday, localIsoNow, parseIsoDate } from "./py/datetime.ts";
@@ -26,7 +26,12 @@ export interface Outcome {
   refused?: boolean;
   /** Some request of the source went through the fallback proxy. */
   viaProxy?: boolean;
+  /** The error that failed it, here or earlier on its host, may pass (net-errors.isTransient): worth the second pass. */
+  transient?: boolean;
 }
+
+/** What the second pass did, by source name; `read` is the part of `tried` that it got. */
+export interface SecondPass { tried: string[]; read: string[] }
 
 /** The fallback proxy as collect sees it: a fetcher pair, and (optionally) what it has used. */
 export interface ProxyFetchers {
@@ -44,8 +49,15 @@ export interface ProxyFetchers {
 export const PROXY_BACKOFF_S = [2, 5];
 /** Attempts per proxied request: the first and one retry per backoff entry, derived so the two cannot drift. */
 export const PROXY_ATTEMPTS = PROXY_BACKOFF_S.length + 1;
-/** Retries one host may spend in a run, so a bad exit cannot push the collect step toward its timeout. */
+/** Retries one host may spend in a pass, so a bad exit cannot push the collect step toward its timeout. */
 export const MAX_HOST_RETRIES = 3;
+
+/** The second pass: once every host is done, the sources that failed on a passing error are tried once more. Seconds.
+ *  Files are written only at the end, so the pass is bounded: it does not start after SECOND_PASS_LATEST_S and makes no
+ *  request after SECOND_PASS_MAX_S. Latest + wait + max stay well inside the collect step's 15 minutes (build.yml). */
+export const SECOND_PASS_WAIT_S = 60;
+export const SECOND_PASS_LATEST_S = 360;
+export const SECOND_PASS_MAX_S = 240;
 
 /** Everything collectAll lets a test replace (collect.collect_all's fetch/sleep/clock/max_workers/report/follow_fetch). */
 export interface CollectDeps {
@@ -72,6 +84,8 @@ export interface CollectDeps {
   proxy?: ProxyFetchers | null;
   /** The last dated day (window.near_end): where a source with `horizon: "near"` stops. Default: nearEndOf(window). */
   nearEnd?: string;
+  /** Called when a second pass has run. */
+  onSecondPass?: (pass: SecondPass) => void;
 }
 
 /**
@@ -125,7 +139,10 @@ export async function collectAll(sources: Source[], window: Window, hosts: Confi
   const signal = deps.signal;
   const parseDeps = { adapters, defaultDetails: deps.defaultDetails };
 
+  const started = clock();
   const results = new Map<string, SourceResult>();
+  const transient = new Set<string>(); // sources whose last error may pass
+  const switched = new Set<string>(); // hosts that went over to the proxy
   const byHost = new Map<string, [Source, Request[]][]>();
   for (const source of sources) {
     let requests: Request[];
@@ -144,13 +161,15 @@ export async function collectAll(sources: Source[], window: Window, hosts: Confi
 
   const delayOf = (host: string): number => hosts?.[host]?.delay ?? defaultDelay;
 
-  const work = async (host: string, entries: [Source, Request[]][]): Promise<void> => {
+  const work = async (host: string, entries: [Source, Request[]][], deadline?: number): Promise<void> => {
     const byName = new Map(entries.map(([s]) => [s.name, s] as const));
     await runHost(host, entries.map(([s, r]) => [s.name, r] as [string, Request[]]), {
       fetch, sleep, clock, delay: delayOf(host), signal, followFetch, proxy: deps.proxy, random: deps.random,
+      deadline, startOnProxy: switched.has(host), onSwitched: () => { switched.add(host); },
       onDone(name, outcome) {
         const [result, follow] = parseOutcome(byName.get(name)!, outcome, windowFor(byName.get(name)!, window, nearEnd), parseDeps.adapters);
         results.set(name, result);
+        if (outcome.transient) transient.add(name); else transient.delete(name);
         report(summaryLine(result));
         return follow;
       },
@@ -170,23 +189,50 @@ export async function collectAll(sources: Source[], window: Window, hosts: Confi
   const order = [...byHost.keys()].sort((a, b) => cost(a) - cost(b));
 
   // At most maxWorkers hosts at a time, each started in the order above; none after an abort.
-  let next = 0;
-  let failure: { error: unknown } | null = null;
-  const runner = async (): Promise<void> => {
-    while (next < order.length && !signal?.aborted && !failure) {
-      const host = order[next++]!;
-      try {
-        await work(host, byHost.get(host)!);
-      } catch (error) {
-        failure ??= { error };
+  const pool = async (hostsInOrder: string[], entriesOf: (host: string) => [Source, Request[]][], deadline?: number): Promise<void> => {
+    let next = 0;
+    let failure: { error: unknown } | null = null;
+    const runner = async (): Promise<void> => {
+      while (next < hostsInOrder.length && !signal?.aborted && !failure) {
+        const host = hostsInOrder[next++]!;
+        try {
+          await work(host, entriesOf(host), deadline);
+        } catch (error) {
+          failure ??= { error };
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(Math.max(maxWorkers, 1), hostsInOrder.length) }, runner));
+    if (failure) throw (failure as { error: unknown }).error;
+    if (signal?.aborted) throw abortError();
   };
-  await Promise.all(Array.from({ length: Math.min(Math.max(maxWorkers, 1), order.length) }, runner));
-  if (failure) throw (failure as { error: unknown }).error;
-  if (signal?.aborted) throw abortError();
+  await pool(order, (host) => byHost.get(host)!);
+
+  // The second pass. Only the failed sources of a host, once, with fresh retries; never a request with a body, as in
+  // the retries. A host that went over to the proxy starts there: it has had its direct attempt. A source the pass does
+  // not reach keeps its first result.
+  const again = (host: string) => byHost.get(host)!.filter(([s, requests]) => transient.has(s.name) && requests.every((r) => r.data == null));
+  const reachable = (host: string) => !switched.has(host) || proxyUsable(deps.proxy);
+  const retried = new Map(order.filter(reachable).map((h) => [h, again(h)] as const).filter(([, entries]) => entries.length > 0));
+  if (retried.size > 0) {
+    const tried = [...retried.values()].flat().map(([s]) => s.name);
+    const took = clock() - started;
+    if (took > SECOND_PASS_LATEST_S) {
+      report(`second pass skipped, the first took ${Math.round(took)} s: ${tried.join(", ")}`);
+    } else {
+      const wait = Math.max(SECOND_PASS_WAIT_S, ...[...retried.keys()].map(delayOf));
+      report(`second pass in ${wait} s: ${tried.join(", ")}`);
+      await sleep(wait, signal);
+      await pool([...retried.keys()], (host) => (reachable(host) ? retried.get(host)! : []), clock() + SECOND_PASS_MAX_S);
+      const read = tried.filter((name) => results.get(name)!.ok);
+      report(`second pass: ${read.length} of ${tried.length} read`);
+      deps.onSecondPass?.({ tried, read });
+    }
+  }
   return sources.map((s) => results.get(s.name)!);
 }
+
+const proxyUsable = (proxy: ProxyFetchers | null | undefined): boolean => !!proxy && proxy.available?.() !== false;
 
 /** collect.plan_requests */
 export function planRequests(source: Source, window: Window, adapters: Record<string, Adapter> = ADAPTERS): Request[] {
@@ -211,6 +257,12 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
   proxy?: ProxyFetchers | null;
   /** [0, 1), for the retry backoff's jitter. Default: Math.random. */
   random?: () => number;
+  /** Go through the proxy from the first request: the host already refused a direct one in this run. */
+  startOnProxy?: boolean;
+  /** Called when the host goes over to the proxy. */
+  onSwitched?: () => void;
+  /** On `clock`: no request starts after it. A source not reached by then gets no outcome. Default: none. */
+  deadline?: number;
 }): Promise<Record<string, Outcome>> {
   const { fetch, sleep, clock, delay, onDone, signal, onFollowed, proxy } = deps;
   const random = deps.random ?? Math.random;
@@ -219,13 +271,15 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
   const wanted: [string, Request[]][] = [];
   let lastEnd: number | null = null;
 
+  /** Aborted, or past the deadline: no further request. */
+  const stopped = (): boolean => !!signal?.aborted || (deps.deadline !== undefined && clock() >= deps.deadline);
   /** Waits out the delay; false once stopped. */
   const pause = async (): Promise<boolean> => {
-    if (signal?.aborted) return false;
+    if (stopped()) return false;
     if (lastEnd !== null) {
       const wait = delay - (clock() - lastEnd);
       if (wait > 0) await sleep(wait, signal);
-      if (signal?.aborted) return false;
+      if (stopped()) return false;
     }
     return true;
   };
@@ -234,8 +288,8 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
   // retried through it and every later request of the host goes through it, with no second direct attempt. A proxied
   // request that times out or is reset (net-errors.retriesThroughProxy) is attempted up to PROXY_ATTEMPTS times: the
   // gateway rotates its exit, so a new tunnel often works where the same wait would not. Only the last error is
-  // classified, and the host spends at most MAX_HOST_RETRIES in all.
-  let viaProxy = false;
+  // classified, and the host spends at most MAX_HOST_RETRIES in all (a second pass has its own).
+  let viaProxy = deps.startOnProxy === true;
   let hostRetries = 0;
   const STOPPED = Symbol("stopped");
   const proxiedWithRetry = async (fetcher: Fetcher, request: Request, follow: boolean): Promise<FetchResult> => {
@@ -249,13 +303,13 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
         // counted or waited for.
         if (body != null || attempt >= PROXY_ATTEMPTS || hostRetries >= MAX_HOST_RETRIES || !retriesThroughProxy(err)) throw err;
         if (proxy?.available?.() === false) throw err;
-        if (signal?.aborted) throw STOPPED;
+        if (stopped()) throw STOPPED;
         hostRetries++;
         proxy?.noteRetry?.(host);
         // One wait that also covers the crawl delay, so it is not paid twice.
         const backoff = PROXY_BACKOFF_S[attempt - 1]! * (1 + 0.25 * random());
         await sleep(Math.max(backoff, delay), signal);
-        if (signal?.aborted) throw STOPPED;
+        if (stopped()) throw STOPPED;
       }
     }
   };
@@ -268,6 +322,7 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
       } catch (err) {
         if (!proxied || !triggersFallback(err) || proxy?.available?.() === false) throw err;
         viaProxy = true;
+        deps.onSwitched?.();
       }
       lastEnd = clock();
       if (!(await pause())) throw STOPPED;
@@ -283,14 +338,17 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
   };
 
   let refused = false;
+  let hostTransient = false; // the error that ended the host may pass: the sources skipped after it inherit that
   for (const [name, requests] of jobs) {
-    if (signal?.aborted) break;
+    if (stopped()) break;
     const outcome: Outcome = { pages: null, status: null, error: null };
     if (refused) {
       outcome.error = `skipped: ${host} refused or did not answer`;
       outcome.refused = true;
+      if (hostTransient) outcome.transient = true;
     } else if (proxyStopped) {
       outcome.error = `skipped: ${proxyStopped}`;
+      if (hostTransient) outcome.transient = true;
     } else {
       const pages: Page[] = [];
       for (const request of requests) {
@@ -307,6 +365,7 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
           const failure = classifyFailure(err);
           if (failure.status !== null) outcome.status = failure.status;
           outcome.error = failure.message;
+          if (isTransient(err)) outcome.transient = hostTransient = true;
           if (stopOnProxy(err)) { /* the host ends, the site did not refuse */ }
           else if (failure.refused) { refused = true; outcome.refused = true; }
         } finally {
@@ -329,13 +388,19 @@ export async function runHost(host: string, jobs: [name: string, requests: Reque
     for (const request of urls) {
       if (got.has(request.url)) continue;
       got.set(request.url, null);
-      if (!(await pause())) return outcomes;
+      if (!(await pause())) {
+        if (signal?.aborted) return outcomes;
+        break outer; // the deadline: what was read so far still counts
+      }
       try {
         const result = await go(request, true);
         if (viaProxy) proxiedUrls.add(request.url);
         if (!garbled(result.body, result.contentType)) got.set(request.url, toPage(request, result));
       } catch (err) {
-        if (err === STOPPED) return outcomes;
+        if (err === STOPPED) {
+          if (signal?.aborted) return outcomes;
+          break outer;
+        }
         if (viaProxy) proxiedUrls.add(request.url);
         if (classifyFollowFailure(err) === "stop") break outer; // a refusal ends the host's follows
       } finally {
@@ -458,15 +523,16 @@ const dumps = (value: unknown): string => JSON.stringify(value, null, 1) + "\n";
 
 /** collect.write_output: index.json and one <group>.json per group in outDir (JSON.stringify(x, null, 1) + "\n"). */
 export function writeOutput(outDir: string, collectedAt: string, window: Window, groups: string[], sources: Source[], results: SourceResult[],
-  extra: { nearEnd?: string; collect_s?: number; proxy?: ProxyStats } = {}): unknown {
+  extra: { nearEnd?: string; collect_s?: number; proxy?: ProxyStats; second_pass?: SecondPass } = {}): unknown {
   mkdirSync(outDir, { recursive: true });
   const groupOf = new Map(sources.map((s) => [s.name, s.group] as const));
   // near_end (extra.nearEnd, default nearEndOf): the last dated day; the page shows what starts after it by month, on the calendar.
   const span = { start: window[0], near_end: extra.nearEnd ?? nearEndOf(window), end: window[1] };
-  const index: { collected_at: string; collect_s?: number; proxy?: unknown; window: typeof span; groups: Record<string, { file: string; sources: string[] }>; sources: unknown[] } =
+  const index: { collected_at: string; collect_s?: number; proxy?: unknown; second_pass?: SecondPass; window: typeof span; groups: Record<string, { file: string; sources: string[] }>; sources: unknown[] } =
     { collected_at: collectedAt, window: span, groups: {}, sources: [] };
   if (extra.collect_s !== undefined) index.collect_s = extra.collect_s;
   if (extra.proxy) index.proxy = extra.proxy;
+  if (extra.second_pass) index.second_pass = extra.second_pass;
   for (const group of groups) {
     const names = sources.filter((s) => s.group === group).map((s) => s.name);
     if (names.length === 0) continue;
@@ -617,10 +683,12 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   process.on("SIGINT", onSigint);
   process.on("SIGTERM", stop);
   let results: SourceResult[];
+  let secondPass: SecondPass | undefined;
   const collectStart = Date.now();
   try {
     results = await collectAll(chosen, window, config.hosts, config.default_delay ?? 1.5,
-      { ...deps, nearEnd, proxy, signal: controller.signal, report: deps.report ?? out });
+      { ...deps, nearEnd, proxy, signal: controller.signal, report: deps.report ?? out,
+        onSecondPass(pass) { secondPass = pass; deps.onSecondPass?.(pass); } });
   } catch (e) {
     if (controller.signal.aborted) {
       err("interrupted; nothing written");
@@ -640,7 +708,7 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   let index: { groups: Record<string, unknown> };
   try {
     index = writeOutput(args.out, localIsoNow(now), window, Object.keys(config.groups), chosen, results,
-      { nearEnd, collect_s: Math.round((Date.now() - collectStart) / 100) / 10, proxy: proxy?.stats?.() }) as typeof index;
+      { nearEnd, collect_s: Math.round((Date.now() - collectStart) / 100) / 10, proxy: proxy?.stats?.(), second_pass: secondPass }) as typeof index;
   } catch (e) {
     err(`cannot write ${args.out}: ${errMessage(e)}`);
     return 2;

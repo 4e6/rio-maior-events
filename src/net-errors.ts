@@ -33,7 +33,8 @@ export class RedirectRefused extends Error {
  *  `dead`: the proxy is unusable for the rest of the run (407/402 from the gateway, or it cannot be reached). */
 export class ProxyError extends Error {
   override name = "ProxyError";
-  constructor(message: string, public dead = false) {
+  /** `status`: the gateway's HTTP status when it answered with one, else null. */
+  constructor(message: string, public dead = false, public status: number | null = null) {
     super(message);
   }
 }
@@ -78,6 +79,19 @@ export function triggersFallback(err: unknown): boolean {
   if (err instanceof TimeoutError) return true;
   if (err instanceof NetworkError) return err.code === "ECONNRESET" || err.code === "ECONNREFUSED" || err.code === "ConnectionClosed";
   return false;
+}
+
+/** Whether a source that failed on this error is worth the second pass at the end of the run: a timeout, a connection
+ *  reset or closed, a 5xx of the site or of the proxy's gateway, or a DNS lookup that says "try again". A whitelist:
+ *  not a 403 or 429 (the site said no), another 4xx, a TLS error, an unknown host, a redirect refusal, a dead proxy,
+ *  a spent budget, or anything unknown. */
+export function isTransient(err: unknown): boolean {
+  if (err instanceof TimeoutError) return true;
+  if (err instanceof HttpError) return err.code >= 500;
+  if (err instanceof ProxyError) return !err.dead && err.status !== null && err.status >= 500;
+  if (!(err instanceof NetworkError)) return false;
+  return err.code === "ECONNRESET" || err.code === "ConnectionClosed" || err.code === "EAI_AGAIN"
+    || /\bEAI_AGAIN\b/.test(err.message);
 }
 
 /** Whether a failed *proxied* request is worth another attempt through the proxy: a timeout, or a connection reset or

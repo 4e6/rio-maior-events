@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-25
+* **A second pass**: sources that failed on an error that may pass (a timeout, a reset, a 5xx, a DNS "try again") are tried once more a minute after the last host is done, bounded so the collect step cannot time out; `index.json` gets `second_pass` ([architecture](/architecture/rio-maior-events.md), [decision](/decisions/0004-a-residential-proxy-for-the-sites-that-refuse-github-runners.md)).
 * **Rio Maior calendar and Barquinha read again**: the municipality's new calendar module answers a GET with `moduleId`, `start` and `end` and puts the events under `data`, its times still UTC but without an offset; cm-vnbarquinha's renewed certificate needs GlobalSign GCC R46 AlphaSSL CA 2025, the fourth intermediate in `certs/intermediates.pem`. Found by ops-watch's `rme-status-json` ([sources](/architecture/rio-maior-events-sources.md), [architecture](/architecture/rio-maior-events.md)).
 
 ## 2026-11-03
