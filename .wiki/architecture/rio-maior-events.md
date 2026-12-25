@@ -11,7 +11,7 @@ sources:
   - resource: test/**
   - resource: .github/workflows/**
   - resource: certs/**
-sources_digest: 8ef322906aa740d4
+sources_digest: 066ee42554f9cfe1
 ---
 
 # What it is
@@ -25,8 +25,8 @@ and each has its own traps.
 
 # Who does what
 
-- **`src/collect.ts` fetches.** The municipal calendar is a JSON endpoint that
-  takes a POST, which a page-reading tool cannot send, and a script makes a run
+- **`src/collect.ts` fetches.** The municipal calendar is a JSON endpoint whose
+  address carries the window and whose times need converting, and a script makes a run
   repeatable and testable. It runs the sources and writes a folder:
   `index.json` (each source with its counts and whether its site refused it) and one file per reading group, each source with the events its
   adapter found and the page's visible text, capped at 30,000 characters (or
@@ -131,7 +131,7 @@ and each has its own traps.
   that site. Results come back in `sources.json` order, whatever finished
   first, and the slowest host (delay times requests) starts first, so a run
   lasts about as long as the slowest host: 14.7 s for the list pages alone on 2026-10-20, 1 min 36 s with the event pages on 2026-10-21 (33 sources then, 147 event pages).
-  Verification is on, with the system roots plus `certs/intermediates.pem`: three intermediates that servers fail to send (www.cm-riomaior.pt, www.cm-almeirim.pt, www.teatrovirginia.pt) and that the runner's TLS client does not fetch from the certificate's AIA URL as browsers do (`certs/README.md` has the refresh steps; the AlphaSSL one expires first, 2027-05-21). Rejected: verification off, and a root of our own; each shipped certificate chains to a root the system already trusts. The intermediates are not trust anchors, since without a root above them the chain still fails (`src/net.ts` `caList`, tested in `test/net.test.ts`). Refresh the file when a source fails with a certificate error; do not loosen verification to make it pass. Fetching the AIA URL at run time was not tried.
+  Verification is on, with the system roots plus `certs/intermediates.pem`: four intermediates that servers fail to send (www.cm-riomaior.pt, www.cm-almeirim.pt, www.teatrovirginia.pt, www.cm-vnbarquinha.pt) and that the runner's TLS client does not fetch from the certificate's AIA URL as browsers do (`certs/README.md` has the refresh steps; the R6 AlphaSSL one expires first, 2027-05-21; a renewed site certificate can also move to an intermediate not in the file, as cm-vnbarquinha did in November 2026). Rejected: verification off, and a root of our own; each shipped certificate chains to a root the system already trusts. The intermediates are not trust anchors, since without a root above them the chain still fails (`src/net.ts` `caList`, tested in `test/net.test.ts`). Refresh the file when a source fails with a certificate error; do not loosen verification to make it pass. Fetching the AIA URL at run time was not tried.
   Viral Agenda, whose robots.txt asks for 15 s, was dropped: it refuses scripts with a 403, so no source needs the long delay today. Ctrl-C sets a stop
   event that ends each worker between requests (and in its wait), cancels the
   hosts not yet started, writes nothing and exits 130. The runner also holds
@@ -164,7 +164,7 @@ and each has its own traps.
   3 retries in a run (`MAX_HOST_RETRIES`); past that a timeout fails as before.
   Only the last error is classified, so the skip-the-rest-of-the-host rule is
   unchanged. Only a request without a body (a GET or a follow) is retried: a POST
-  keeps its single proxied attempt, since resending a body is not known to be
+  (no source sends one since the municipal calendar became a GET) keeps its single proxied attempt, since resending a body is not known to be
   idempotent. A retry is counted and waited for only when it will be attempted:
   a dead or spent proxy (`available()` false) ends the loop first.
   `PROXY_ATTEMPTS` is derived from `PROXY_BACKOFF_S` (its length plus one).
@@ -279,7 +279,7 @@ and each has its own traps.
 
 # The sources
 
-The municipal calendar (its times are UTC, which first looked an hour off
+The municipal calendar (its times are UTC, sent without an offset, which first looked an hour off
 against the Cineteatro; the municipal adapter converts them to Portugal time, the
 summer-time rule written out so no time-zone database is needed), the
 Cineteatro, one race calendar, and the own agenda of every
@@ -295,7 +295,7 @@ later weeks rest on few sources; the page says which in its `note`.
 
 # What reaches the network, and where it is careful
 
-A run fetches about 36 list pages and up to about 210 event pages, one POST and the rest GETs, read-only, a few
+A run fetches about 36 list pages and up to about 210 event pages, all GETs, read-only, a few
 minutes. The project was a Claude skill driven by Python scripts and was ported to TypeScript on Bun, run once a week (Mondays; it ran daily, then twice a week, until 2026-10-21) by a
 GitHub Actions workflow; the `claude -p` readers and editor are confined to file tools on named files
 (`src/build.ts`).

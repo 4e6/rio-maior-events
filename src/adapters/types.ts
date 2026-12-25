@@ -39,7 +39,7 @@ export interface Source {
   follow?: number;
   /** "near": the source is read only for the dated weeks (to window.near_end), not the whole window. Absent: the whole window. */
   horizon?: "near";
-  /** Per-adapter options: text {mini_calendar, card_dates}, riomaior_calendar {categories}, events_calendar {window_params},
+  /** Per-adapter options: text {mini_calendar, card_dates}, events_calendar {window_params},
    *  cadaval_api {site}, municipal_rss {page}. */
   options?: Record<string, any>;
 }
@@ -67,7 +67,7 @@ export interface MadeItem {
 /** riomaior_calendar.parse_items: the cm-riomaior item (extra fields; no end, venue or price). */
 export interface RioMaiorItem {
   title: string;
-  /** As sent, UTC. */
+  /** As sent: UTC, without an offset. */
   start: string;
   /** "YYYY-MM-DDTHH:MM+01:00" (lisbon isoformat, timespec minutes). */
   local_start: string;

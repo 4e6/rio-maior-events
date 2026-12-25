@@ -1,4 +1,5 @@
-[{"title":"Concerto &quot;Natal&quot; &amp; Coro","start":"2026-10-24T21:00:00+00:00","url":"/informacao/agenda-rio-maior/concerto","description":"Entrada livre &#039;"},
- {"title":"Old event","start":"2025-12-21T15:00:00+00:00","url":"/old","description":""},
- {"title":"Far away","start":"2027-03-01T10:00:00+00:00","url":"/far","description":""},
- {"title":"Earlier","start":"2026-10-20T10:00:00+00:00","url":"/early","description":""}]
+{"success":true,"message":null,"messages":null,"data":[
+ {"title":"Concerto &quot;Natal&quot; &amp; Coro","start":"2026-10-24T21:00:00","end":"2026-10-24T22:30:00","url":"/rotas-menu/informações/eventos/concerto","extendedProps":{"description":"Entrada livre &#039;"}},
+ {"title":"Old event","start":"2025-12-21T15:00:00","end":"2025-12-21T16:00:00","url":"/old","extendedProps":{"description":""}},
+ {"title":"Far away","start":"2027-03-01T10:00:00","end":"2027-03-01T11:00:00","url":"/far","extendedProps":{"description":""}},
+ {"title":"Earlier","start":"2026-10-20T10:00:00","end":"2026-10-20T11:00:00","url":"/early","extendedProps":{"description":""}}]}

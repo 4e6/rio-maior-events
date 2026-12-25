@@ -9,7 +9,7 @@ sources:
   - resource: references/sources.md
   - resource: tools/probe_*.ts
   - resource: .github/workflows/probe.yml
-sources_digest: 58dac070da380291
+sources_digest: 4e2f23c59d1d88b5
 ---
 
 # What this page is for
@@ -54,9 +54,16 @@ The hand check is the same everywhere unless said: open the address in a
 browser; the page should show dated cards for the coming weeks.
 
 - **Rio Maior calendar and the Cineteatro.** The backbone; see
-  [the architecture page](rio-maior-events.md#the-sources) for why a POST, and why
-  UTC is converted. By hand: the calendar's endpoint must be POSTed, so check
-  the municipality's own agenda page instead.
+  [the architecture page](rio-maior-events.md#the-sources) for why
+  UTC is converted. By hand: open the calendar on the municipality's home page, or its
+  event list, `/rotas-menu/informações/eventos`. The site replaced its calendar module
+  between the builds of 3 and 9 November 2026: the POST with category ids and the bare JSON array
+  became a GET with `moduleId`, `start` and `end` and an object with the events under
+  `data`. Without the range the endpoint gives a short one of its own (12 of the
+  year's 82 events on 2026-12-25). It breaks again if the module or its id (223, in the
+  home page's `mod_calendar` options) changes; an answer without a `data` array fails
+  the source, while an empty one is ok: nothing was listed after 1 December on
+  2026-12-25, on the site's own event list too.
 - **Portugal Running.** The one race calendar ([why](#why)). Breaks if the site starts
   refusing scripts, as GoTrail and Running.life did, or reformats its cards (the collector then keeps the cards it cannot read and counts them in the source's note, which always gives the dated and dropped counts: 30/15, 33/13 and 49/7 for Santarém, Leiria and Lisboa on 2026-11-03, with no card unread; merge still holds the races to the coming weeks). Only the coming weeks are read (`horizon: near`). Each month's list is cut
   behind a "Mostrar mais" the collector cannot press, so a month can hold more

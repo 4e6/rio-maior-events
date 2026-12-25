@@ -280,7 +280,7 @@ describe.skipIf(!openssl)("SslContextTests", () => {
     const list = caList();
     const extra = list[list.length - 1]!;
     expect(extra).toBe(readFileSync(CERTS, "utf8"));
-    expect((extra.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length).toBe(3);
+    expect((extra.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length).toBe(4);
     expect(list.length).toBeGreaterThan(50); // the default roots are kept
     // verification is on: the real roots do not vouch for the local chain
     return expect(fetchWith(url("/ok"), null, { ca: list })).rejects.toBeInstanceOf(NetworkError);

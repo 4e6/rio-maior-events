@@ -795,7 +795,7 @@ describe("Config", () => {
       expect(Object.keys(ADAPTERS)).toContain(s.adapter);
       for (const key of ["name", "label", "town", "group", "url"] as const) expect(s[key]).toBeTruthy();
     }
-    expect(byName["cm-riomaior"]!.options!.categories).toBeTruthy();
+    expect(byName["cm-riomaior"]!.url).toContain("moduleId=");
     expect(byName["ourem"]!.options!.window_params).toBeTruthy();
     expect(byName["cm-cadaval"]!.options!.site).toBeTruthy();
   });

@@ -41,7 +41,7 @@ The source list is `sources.json`; the sections below describe how to read each 
 `sources.json` gives each source an adapter, a town and a reading group. An adapter is a module in `src/adapters/` that knows one kind of site and turns its pages into `items` and `text`:
 
 - `text` (`adapters/text.ts`): any HTML page. The visible text, and the schema.org events in its JSON-LD as `items`. Most sources.
-- `riomaior_calendar` (`adapters/riomaior_calendar.ts`): the cm-riomaior calendar, a POST that returns JSON.
+- `riomaior_calendar` (`adapters/riomaior_calendar.ts`): the cm-riomaior calendar, a GET with the window that returns JSON.
 - `events_calendar` (`adapters/events_calendar.ts`): the WordPress Events Calendar API (ourem).
 - `cadaval_api` (`adapters/cadaval_api.ts`): the Cadaval portal's JSON (cm-cadaval).
 - `santarem_rss` (`adapters/santarem_rss.ts`): the Município de Santarém events feed, RSS with its own date fields (cm-santarem).
@@ -69,12 +69,12 @@ What a detail gives varies by site (below). `title`, `start`, `end` and `venue` 
 
 ## cm-riomaior
 
-`https://www.cm-riomaior.pt/index.php?option=com_ajax&module=calendar&method=getEvents&format=json`, the Rio Maior municipality calendar, fetched with a POST for the categories of events, shows, celebrations, sport and so on. Covers the municipality itself: concerts, fairs, sport, local celebrations, council events.
+`https://www.cm-riomaior.pt/index.php?option=com_ajax&module=calendar&method=getEvents&format=json&moduleId=223`, the Rio Maior municipality calendar, fetched with the window as `start` and `end`: events, shows, cinema, celebrations, sport and so on. Covers the municipality itself: concerts, fairs, sport, local celebrations, council events.
 
-- Read `items` (`title`, `start`, `local_start`, `date`, `url`, `description`). The script has already dropped everything outside the window; the endpoint itself ignores dates and returns months of past events.
-- `start` is UTC. `local_start` and `date` are Portugal time, converted by the script: use them. Checked on 2026-10-20 against the Cineteatro: 20:30 UTC on 24 Oct is its 21:30, and 21:30 UTC on 29 Oct, after the clocks change, is its 21:30.
+- Read `items` (`title`, `start`, `local_start`, `date`, `url`, `description`). The script has already dropped everything outside the window; it asks the endpoint for a day more on each side.
+- `start` is UTC although it carries no offset (the site's own calendar shows it unconverted, an hour early in summer time). `local_start` and `date` are Portugal time, converted by the script: use them. Checked on 2026-10-20 against the Cineteatro: 20:30 UTC on 24 Oct is its 21:30, and 21:30 UTC on 29 Oct, after the clocks change, is its 21:30. Checked again on 2026-12-25, after the endpoint dropped the offset: the same two evenings still come as 20:30 and 21:30.
 - An item at 00:00 or 01:00 local is probably all day: leave the time out unless the event page gives one.
-- `description` is cut at 100 characters. Titles are already unescaped.
+- `description` is short, often empty (49 characters at most on 2026-12-25). Titles are already unescaped.
 - Zero items in the window is possible and is reported as ok with a note.
 
 ## cineteatro
