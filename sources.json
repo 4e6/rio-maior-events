@@ -12,7 +12,7 @@
     "regional": "Regional listings: Portugal Running"
   },
   "sources": [
-    {"name": "cm-riomaior", "label": "Município de Rio Maior", "adapter": "riomaior_calendar", "town": "Rio Maior", "group": "rio-maior", "url": "https://www.cm-riomaior.pt/index.php?option=com_ajax&module=calendar&method=getEvents&format=json", "options": {"categories": ["116", "121", "122", "134", "135", "136", "137", "138", "139"]}},
+    {"name": "cm-riomaior", "label": "Município de Rio Maior", "adapter": "riomaior_calendar", "town": "Rio Maior", "group": "rio-maior", "url": "https://www.cm-riomaior.pt/index.php?option=com_ajax&module=calendar&method=getEvents&format=json&moduleId=223"},
     {"name": "cineteatro", "label": "Cineteatro de Rio Maior", "adapter": "text", "town": "Rio Maior", "group": "rio-maior", "url": "https://www.cineteatrorm.pt/pt/agenda/", "links": "^/pt/(cinema|teatro|danca|musica|diversos)/[^/?]+-\\d+$"},
     {"name": "portugalrunning-santarem", "label": "Portugal Running – Santarém", "adapter": "text", "town": "Santarém", "group": "regional", "url": "https://www.portugalrunning.com/corridas-santarem/", "links": "^/eventos/[^/?]+/$", "follow": 8, "horizon": "near", "options": {"card_dates": "portugalrunning"}},
     {"name": "portugalrunning-leiria", "label": "Portugal Running – Leiria", "adapter": "text", "town": "Leiria", "group": "regional", "url": "https://www.portugalrunning.com/corridas-leiria/", "links": "^/eventos/[^/?]+/$", "follow": 8, "horizon": "near", "options": {"card_dates": "portugalrunning"}},
