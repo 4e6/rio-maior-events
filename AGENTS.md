@@ -12,7 +12,8 @@ A Bun/TypeScript pipeline that builds an events page once a week for Rio Maior, 
 - Never run the collector in a loop, and keep to each site's robots.txt and
   per-host delay. A site that refuses is recorded as failed, after the retry
   through the fallback proxy (a timeout there gets up to three attempts) where
-  `FALLBACK_PROXY_URL` is set (CI only).
+  `FALLBACK_PROXY_URL` is set (CI only), and after the one second pass at the end
+  of the run for an error that may pass (never a 403 or a 429).
 - The residential proxy is a fallback only: never the first try, never for a path
   a site's robots.txt disallows, never a reason to add a source. Its URL is a
   secret that only the collect step may see: never write it, or the proxy's host,

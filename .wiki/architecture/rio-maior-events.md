@@ -11,7 +11,7 @@ sources:
   - resource: test/**
   - resource: .github/workflows/**
   - resource: certs/**
-sources_digest: 066ee42554f9cfe1
+sources_digest: 1042225b316da579
 ---
 
 # What it is
@@ -161,7 +161,7 @@ and each has its own traps.
   single proxied timeout was before. Only a budget spent during the wait meets
   `guard()` on the next attempt and fails as "proxy budget reached" (a proxy stop,
   not a refusal). A host spends at most
-  3 retries in a run (`MAX_HOST_RETRIES`); past that a timeout fails as before.
+  3 retries in a pass (`MAX_HOST_RETRIES`); past that a timeout fails as before.
   Only the last error is classified, so the skip-the-rest-of-the-host rule is
   unchanged. Only a request without a body (a GET or a follow) is retried: a POST
   (no source sends one since the municipal calendar became a GET) keeps its single proxied attempt, since resending a body is not known to be
@@ -173,6 +173,23 @@ and each has its own traps.
   request plus 2 s on another (the backoff restarts for each request), 9 s, or
   about 11 s with the full 25 % jitter. So a worker running four hosts adds about
   285 s to a ~133 s collect: some 7 minutes against the step's 15.
+  **A second pass for what may pass.** Retries seconds apart do not outlast a bad minute: of the
+  eight builds from 9 November to 25 December 2026, three lost a source for a week to a passing error (two
+  resets after all retries, a site's 503, a gateway's 502, a DNS `EAI_AGAIN`), and ops-watch
+  warned until the next build. So once every host is done, `collectAll` waits 60 s (or the longest
+  crawl delay) and runs the sources that failed on such an error once more, with fresh retries and their event pages.
+  `isTransient` in `src/net-errors.ts` decides from the error object, not its message or
+  `refused`: a timeout, a reset, a 5xx of the site or the gateway, `EAI_AGAIN`; never a 403, a 429,
+  another 4xx, TLS, an unknown host, a dead or spent proxy, an adapter's error or a request
+  with a body. Sources skipped because of such an error run too. A host that went over to the proxy
+  starts there, so it is still asked directly once a run. Files are written only at the end, so a step timeout would
+  lose every source: the pass does not start after 6 minutes and makes no request after 4 minutes of its own, and what it does not
+  reach keeps its first result. The log shows the first `FAILED` line and then the new one; `index.json` gets `second_pass`
+  (`tried`, `read`) when it ran, so a site that needs it every week can be seen. A source read before its host's
+  refusal keeps its list result but not its event pages. That a minute is long enough is a
+  hypothesis: the evidence is that four sources failing on 3 November at 18:52 were read at 20:45. Rejected: more or longer
+  retries in place (the resets had already used theirs, and each one holds a worker), a re-run of the
+  workflow (it reads every site again and pays the readers twice), and an alert only after two bad builds (it hides a real gap for a week).
   The proxied request is the same request: the same
   User-Agent and headers, timeout and redirect rules, and HTTPS through CONNECT
   with TLS verified end to end against the same CA list. Every proxied request

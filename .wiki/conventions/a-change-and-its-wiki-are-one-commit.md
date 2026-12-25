@@ -5,7 +5,7 @@ description: A change lands with every wiki page it touches in the same commit, 
 tags: [process, wiki]
 sources:
   - resource: AGENTS.md
-sources_digest: 5c9bb45975dd88d1
+sources_digest: 524a377dc639100a
 ---
 
 # The rule

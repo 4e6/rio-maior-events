@@ -98,7 +98,7 @@ and `merge-report.txt` are kept as a workflow artifact for 7 days.
   address; when a host's direct request is refused (a timeout, a connection reset
   or refusal, a 403 or a 5xx), it is retried through the proxy and the host's
   other pages follow; a proxied timeout or reset is attempted up to three times
-  (waits of about 2 s and 5 s, at most three retries per host). Direct is always tried first, a 429, a 404, a TLS or DNS
+  (waits of about 2 s and 5 s, at most three retries per host and pass). A minute after the last host is done, sources that failed on an error that may pass (a timeout, a reset, a 5xx, a DNS "try again") are tried once more, never after a 403 or a 429. Direct is always tried first, a 429, a 404, a TLS or DNS
   error never falls back, and without the secret, or locally, nothing changes.
   HTTPS goes through CONNECT, so pages stay end-to-end TLS with the same
   certificate checks; the gateway URL itself is `http`, so the credentials reach

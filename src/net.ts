@@ -167,7 +167,7 @@ export class ProxyGateway {
     if (e?.code === "ERR_PROXY_TUNNEL") {
       const status = typeof e.status === "number" ? e.status : null;
       const dead = status === 407 || status === 402;
-      const error = new ProxyError(`proxy failed: ${status ?? "tunnel"}`, dead);
+      const error = new ProxyError(`proxy failed: ${status ?? "tunnel"}`, dead, status);
       if (dead) this.dead = error.message;
       return error;
     }
